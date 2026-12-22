@@ -1204,7 +1204,7 @@ public:
                 int bars=!versionMatch?5:latency<0?5:latency<150?0:latency<300?1:latency<600?2:latency<1000?3:4;
                 p.drawImage(left+rowWidth-15,y,serverPingIcons,0,176+8*bars,10,8);
                 if(QRect(left+rowWidth-15,y,10,8).contains(cursor))
-                    hint=!versionMatch?(status.protocol>47?"Client out of date!":"Server out of date!"):
+                    hint=!versionMatch?QByteArray(status.protocol>47?"Client out of date!":"Server out of date!"):
                          latency<0?QByteArray("(no connection)"):QByteArray::number(latency)+"ms";
             } else {
                 font.draw(p,left+35,y+12,QByteArray(e->fetched?(language.zh?"无法连接到服务器":"Can't connect to server."):(language.zh?"正在查询…":"Pinging...")),
@@ -1496,7 +1496,7 @@ public:
             button(left,oy-12,150,trKey("options.fov")+": "+f,Fov);
             if(world) {
                 const char *levels[]={"peaceful","easy","normal","hard"};
-                auto value=trKey(world->hardcore?"options.difficulty.hardcore":QByteArray("options.difficulty.")+levels[world->difficulty]);
+                auto value=trKey(world->hardcore?QByteArray("options.difficulty.hardcore"):QByteArray("options.difficulty.")+levels[world->difficulty]);
                 button(right,oy-12,150,trKey("options.difficulty")+": "+value,Difficulty,!world->hardcore && !network);
             } else button(right,oy-12,150,toggle("options.realmsNotifications",prefs.value("realmsNotices",true).toBool()),RealmNotices);
             pair(0,false,"options.skinCustomisation",OpenSkin);
