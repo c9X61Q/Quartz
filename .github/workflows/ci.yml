@@ -45,13 +45,20 @@ jobs:
           version: '6.8.2'
           arch: win64_msvc2022_64
           modules: qtmultimedia qtshadertools
+          cache: true
       - name: Install build dependencies
         run: |
-          rustup update stable --profile minimal
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           vcpkg install zlib:x64-windows-static-md
       - name: Build and test C++ game
         run: |
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+          $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw "MSVC x64 toolchain missing" }
+          Import-Module "$vs/Common7/Tools/Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
             "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR" `
             "-DQSB=$env:QT_ROOT_DIR/bin/qsb.exe" `
             "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
