@@ -1,0 +1,39 @@
+:root{color-scheme:dark;font:14px system-ui,sans-serif;background:#10191d;color:#edf4f0;--green:#a4e1b7;--surface:#18252b;--line:#33454c;--muted:#b0c0be}
+*{box-sizing:border-box}
+body{margin:0}
+main{max-width:930px;margin:auto;padding:25px 32px;display:grid;gap:14px}
+header p,h1,h2,p{margin:0}
+header{padding-bottom:5px}
+.brand{font-weight:750;letter-spacing:.21em;color:var(--green);margin-bottom:7px}
+.brand span{letter-spacing:0;font-size:12px;margin-left:8px;color:#a7c3ba}
+h1{font-size:31px;margin-bottom:5px}
+h2{font-size:16px;margin-bottom:8px}
+header p,.status{color:var(--muted)}
+section,dialog{padding:16px 18px;background:var(--surface);border:1px solid var(--line);border-radius:10px}
+label{display:block;margin-bottom:6px;color:#c3d4d2}
+.row,footer,.actions{display:flex;align-items:center;gap:9px}
+.row input{flex:1;min-width:0}
+button,select,input{font:inherit;color:inherit;background:#23343b;border:1px solid #40575f;border-radius:6px;padding:8px 10px}
+button{cursor:pointer;white-space:nowrap}
+button:disabled{opacity:.46;cursor:default}
+button:hover:not(:disabled){background:#30464b}
+:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+.status{margin:7px 0;min-height:1.3em}
+.account{display:flex;gap:16px;align-items:center}
+.account-body{min-width:0;flex:1}
+.portrait{width:90px;min-height:124px;display:grid;place-items:center;background:#121c20;border-radius:7px}
+canvas{width:56px;height:112px;image-rendering:pixelated}
+.buttons{flex-wrap:wrap}
+footer{min-height:43px}
+footer label{margin:0}
+footer p{flex:1;text-align:right;color:var(--muted)}
+button.primary{background:var(--green);color:#103024;font-weight:700;padding:9px 24px}
+button.primary:hover:not(:disabled){background:#bcebc9}
+.device{margin-top:8px}
+.device code{font-size:16px;letter-spacing:.1em;user-select:all;padding:6px 9px;background:#10191d}
+[hidden]{display:none!important}
+dialog{max-width:440px}
+dialog::backdrop{background:#061114b8}
+dialog p{margin-bottom:12px}
+dialog input{width:100%}
+.actions{justify-content:flex-end;margin-top:16px}

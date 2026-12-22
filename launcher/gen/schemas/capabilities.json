@@ -1,0 +1,1 @@
+{"main":{"identifier":"main","description":"Lets the local launcher choose a JAR or PNG using the native file dialog.","local":true,"windows":["main"],"permissions":["dialog:allow-open"]}}

@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux C++20 and Tauri
+    runs-on: ubuntu-24.04
+    container: debian:13
+    steps:
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git build-essential \
+            cmake ninja-build zlib1g-dev qt6-base-dev qt6-base-private-dev qt6-multimedia-dev \
+            qt6-shader-baker libwayland-dev wayland-protocols libvulkan-dev \
+            pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev libssl-dev librsvg2-dev
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Build and test
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 2
+          ctest --test-dir build --output-on-failure
+          cargo test --release --locked --manifest-path launcher/Cargo.toml -j 2
+          cargo build --release --locked --manifest-path launcher/Cargo.toml -j 2
+
+  windows:
+    name: Windows x86-64 C++20 and Tauri
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.2'
+          arch: win64_msvc2022_64
+          modules: qtmultimedia qtshadertools
+      - name: Install build dependencies
+        run: |
+          rustup update stable --profile minimal
+          vcpkg install zlib:x64-windows-static-md
+      - name: Build and test C++ game
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+            "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR" `
+            "-DQSB=$env:QT_ROOT_DIR/bin/qsb.exe" `
+            "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            "-DVCPKG_TARGET_TRIPLET=x64-windows-static-md"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build --config Release --parallel 2
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir build -C Release --output-on-failure
+      - name: Build and test Tauri launcher
+        run: |
+          cargo +stable test --release --locked --manifest-path launcher/Cargo.toml -j 2
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo +stable build --release --locked --manifest-path launcher/Cargo.toml -j 2
+      - name: Assemble Windows archive
+        run: |
+          $package = "quartz-windows-x86_64"
+          cmake --install build --config Release --prefix $package
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item launcher/target/release/quartz-launcher.exe "$package/bin/"
+          & "$env:QT_ROOT_DIR/bin/windeployqt.exe" --release --no-translations "$package/bin/quartz.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($file in @("quartz.exe","quartz-launcher.exe","scene.vert.qsb","scene.frag.qsb","Qt6Core.dll","platforms/qwindows.dll")) {
+            if (-not (Test-Path "$package/bin/$file")) { throw "Missing $file" }
+          }
+          Compress-Archive -Path $package -DestinationPath quartz-windows-x86_64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quartz-windows-x86_64
+          path: quartz-windows-x86_64.zip
+          if-no-files-found: error

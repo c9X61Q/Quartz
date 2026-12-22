@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Quartz Launcher</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<main>
+  <header><div class="brand">QUARTZ <span>开发预览</span></div><h1>Quartz 启动器</h1><p>Java 版 1.8.9 · C++20 游戏客户端</p></header>
+  <section aria-labelledby="resources">
+    <h2 id="resources">原版资源</h2>
+    <label for="jar">Java 版 1.8.9 客户端 JAR</label>
+    <div class="row"><input id="jar" spellcheck="false" placeholder="/path/to/1.8.9.jar"><button id="pick">浏览…</button></div>
+    <p class="status" id="resourceStatus" role="status"></p>
+  </section>
+  <section aria-labelledby="accounts" class="account">
+    <div class="portrait"><canvas id="skin" width="16" height="32" aria-label="皮肤预览"></canvas></div>
+    <div class="account-body">
+      <h2 id="accounts">Minecraft 账号</h2>
+      <p id="identity">未登录 · 默认 Steve</p>
+      <p class="status" id="accountStatus" role="status"></p>
+      <div class="row buttons">
+        <button id="signIn">使用 Microsoft 账号登录</button>
+        <button id="config">应用配置…</button>
+        <button id="refresh" disabled>刷新皮肤</button>
+        <button id="upload" disabled>更换皮肤…</button>
+      </div>
+      <div class="row device" id="device" hidden>
+        <code id="deviceCode" tabindex="0"></code>
+        <button id="loginPage">打开微软登录页</button>
+      </div>
+    </div>
+  </section>
+  <footer><label for="backend">渲染后端</label><select id="backend"><option value="opengl">OpenGL</option><option value="vulkan">Vulkan</option></select>
+    <p id="gameStatus" role="status"></p><button class="primary" id="play" disabled>启动游戏</button></footer>
+</main>
+<dialog id="configDialog">
+  <form id="configForm">
+    <h2>Microsoft 应用配置</h2>
+    <p>填写 Quartz 自己的 Microsoft Entra 公共客户端应用 ID。应用须允许设备代码流，并获 Minecraft Java 游戏服务授权。</p>
+    <label for="client">应用客户端 ID</label><input id="client" autocomplete="off" spellcheck="false">
+    <div class="actions"><button type="button" data-close="configDialog">取消</button><button type="submit">保存</button></div>
+  </form>
+</dialog>
+<dialog id="uploadDialog">
+  <form id="uploadForm">
+    <h2>更换账号皮肤</h2><p>上传后会更新 Microsoft 账号绑定的 Minecraft Java 档案。</p>
+    <label for="variant">手臂样式</label><select id="variant"><option value="classic">经典（4 像素）</option><option value="slim">纤细（3 像素）</option></select>
+    <div class="actions"><button type="button" data-close="uploadDialog">取消</button><button type="submit">上传</button></div>
+  </form>
+</dialog>
+</body>
+</html>

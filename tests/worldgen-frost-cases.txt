@@ -1,0 +1,6 @@
+1 default -124 -44
+1 amplified -124 -44
+0 amplified 450 377
+2 default -58 -192
+2 default 3 -191
+-3 amplified -192 -192
