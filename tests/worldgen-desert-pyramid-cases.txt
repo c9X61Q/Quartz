@@ -1,4 +1,0 @@
-0 default 13 111
-0 default 38 105
-0 default 12 148
-0 default -144 -60
