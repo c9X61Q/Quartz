@@ -4,6 +4,18 @@ Quartz 是对照本机 Java 版 Minecraft 1.8.9 与 Vineflower 反编译结果�
 
 Quartz 是独立项目，与 Mojang 或 Microsoft 无关联。本仓库的 Quartz 代码使用 [MIT 许可](LICENSE)。发布包不包含 Minecraft JAR、反编译源码或原版素材；请用官方启动器安装 Java 版 1.8.9，并在 Quartz 启动器中选择自己的 `1.8.9.jar`。需要声音时，请保留原版安装中的 `assets` 目录。
 
+[下载预发行版本](https://github.com/c9X61Q/Quartz/releases) · [提交问题](https://github.com/c9X61Q/Quartz/issues) · [参与贡献](#参与贡献)
+
+## 参与贡献
+
+欢迎提交 bug 修复、原版行为对照、性能优化、文档和回归用例。对照以 **Java 版 1.8.9** 为准；如果准备改动协议、存档格式、生成规则或渲染架构，建议先开 Issue 说明现象、预期和影响范围。
+
+1. Fork 仓库，从最新的 `main` 创建分支，围绕一个问题提交改动。
+2. 先完成[源码构建](#运行与构建)。提交前运行 `ctest --test-dir build --output-on-failure`；涉及启动器时，再跑 `cargo test --locked --manifest-path launcher/Cargo.toml`。涉及渲染时，尽可能在 OpenGL 和 Vulkan 分别复现和验收，并注明未覆盖的后端。
+3. 向 `c9X61Q/Quartz:main` 提交 PR。写明触发条件、原版与 Quartz 的行为差异、改动和验证结果。世界生成问题附种子、世界类型、维度与坐标；图形问题附系统、显卡、后端和截图；性能 PR 附测试场景、设置、硬件、采样方法及改动前后的数据。
+
+报告问题时，请附 Quartz 版本或提交、复现步骤、预期与实际结果，以及去掉敏感信息的相关日志。PR 请勿包含原版 JAR、反编译源码、原版素材、个人存档或账号凭据。对照用例可以读取贡献者本机安装的原版资源。
+
 ## 运行与构建
 
 图形启动器由 Rust + Tauri 编写，游戏由 C++20 / Qt 运行。解压发布包后，在 Linux 运行 `bin/quartz-launcher`，在 Windows 运行 `bin/quartz-launcher.exe`。保留解压后的目录结构。在「设置」选择本机的 `1.8.9.jar` 资源文件和渲染后端，然后回到「游戏」点击「启动 Quartz」。启动器只运行 Quartz 游戏，不下载或启动 Java 版实例。
