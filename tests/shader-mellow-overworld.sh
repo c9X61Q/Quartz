@@ -123,6 +123,12 @@ if [[ -d $out/2 ]]; then next=3; fi
 xdotool key F4
 sleep .4
 capture "$next"
+if [[ $mode == mellow && ${QUARTZ_TRACE_REENABLE:-0} == 1 ]]; then
+    submitted=$(grep -Fc 'Mellow Overworld scene and post passes submitted:' "$out/client.log")
+    xdotool key F4
+    waitForLog 'Mellow Overworld scene and post passes submitted:' "$((submitted+1))"
+    capture "$((next+1))" world-color
+fi
 grep -E 'Graphics backend:|^Scene capture' "$out/client.log"
 if grep -Ei 'validation error|texture sampling with optimal tiling|rendering without the pack' "$out/client.log"; then
     exit 1

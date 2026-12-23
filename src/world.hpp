@@ -753,6 +753,60 @@ struct Vertex {
     float tint=16777215.f;
 };
 
+// Build rectangles only from visible, axis-aligned faces on the block grid.
+// Each mask covers one plane of a 16-block section and is allocated on demand.
+class GreedyTerrain {
+    using Code=std::uint64_t;
+    using Plane=std::array<Code,16*16>;
+    std::map<int,Plane> planes;
+public:
+    void add(Cell c,int axis,int sign,int tile,float face,float tint) {
+        const int uAxis=axis==0?2:0,vAxis=axis==1?2:1;
+        const int col=c[uAxis]&15,row=15-(c[vAxis]&15);
+        const unsigned overlay=face>=0?unsigned(face)+1:0;
+        const Code code=(Code(unsigned(tile)+1)) | (Code(overlay)<<10) | (Code(face==-6.f)<<19)
+            | (Code(tint)<<20);
+        const int plane=((c[1]>>4)*6+axis*2+(sign>0))*16+(c[axis]&15);
+        planes.try_emplace(plane).first->second[row*16+col]=code;
+    }
+    void append(std::vector<Vertex> &vertices,Chunk chunk,Cell origin) {
+        for(auto &[key,plane]:planes) {
+            const int section=key/96,axis=(key/32)%3;
+            const bool positive=key&16;
+            const int uAxis=axis==0?2:0,vAxis=axis==1?2:1;
+            const Cell anchor{chunk.first*16-origin[0],section*16-origin[1],chunk.second*16-origin[2]};
+            const float light=axis==1?(positive?1.f:.5f):axis==0?.6f:.8f;
+            // The original corner order points along +X, +Y, -Z.
+            const bool reverse=positive==(axis==2);
+            for(int row=0;row<16;++row) for(int col=0;col<16;++col) {
+                const auto code=plane[row*16+col];
+                if(!code) continue;
+                int width=1,height=1;
+                while(col+width<16 && plane[row*16+col+width]==code) ++width;
+                while(row+height<16) {
+                    auto begin=plane.begin()+(row+height)*16+col;
+                    if(!std::all_of(begin,begin+width,[code](Code c){return c==code;})) break;
+                    ++height;
+                }
+                for(int r=0;r<height;++r) std::fill_n(plane.begin()+(row+r)*16+col,width,Code(0));
+                const auto overlay=unsigned((code>>10)&511);
+                const float face=overlay?float(overlay-1):code&(Code(1)<<19)?-6.f:-1.f;
+                for(int corner=0;corner<4;++corner) {
+                    const int i=reverse && (corner==1 || corner==2)?3-corner:corner;
+                    const int u=i&1?width:0,v=i&2?height:0;
+                    Cell p=anchor;
+                    p[axis]+=(key&15)+positive;
+                    p[uAxis]+=col+u;
+                    p[vAxis]+=16-row-v;
+                    vertices.push_back({float(p[0]),float(p[1]),float(p[2]),float(u),float(v),
+                                        float((code&1023)-1),light,face,float(code>>20)});
+                }
+                col+=width-1;
+            }
+        }
+    }
+};
+
 inline Cell horizontalNeighbor(Cell c,int direction) {
     c[direction<2?0:2]+=direction%2?-1:1;
     return c;
@@ -1102,9 +1156,11 @@ inline void tripwireMesh(std::vector<Vertex> &out,const World &world,Cell cell,C
 inline std::vector<Vertex> mesh(const World &world,Chunk chunk,Cell origin={},std::vector<Vertex> *transparent=nullptr,
                                std::span<const std::uint32_t> grassColors={},
                                std::span<const std::uint32_t> foliageColors={},
-                               const Tripwire::Models *tripwireModels=nullptr) {
+                               const Tripwire::Models *tripwireModels=nullptr,
+                               std::vector<Vertex> *cubeFaces=nullptr) {
     std::vector<Vertex> vertices;
     vertices.reserve(3072);
+    GreedyTerrain greedy;
     auto biomeTint=[&](Cell c,bool foliage,bool average) {
         auto colors=foliage?foliageColors:grassColors;
         if(colors.size()!=65536) return 16777215.f;
@@ -1164,6 +1220,11 @@ inline std::vector<Vertex> mesh(const World &world,Chunk chunk,Cell origin={},st
         const bool snowyGrass=above==Item::Snow || Item::snowLayer(above);
         std::optional<float> grassTint;
         float leafTint=id==Item::OakLeaves?biomeTint(c,true,true):16777215.f;
+        // Only closed cuboids enter the native indexed batch. Water and the
+        // separate model paths above retain their original face behavior.
+        const bool indexed=cubeFaces && !seeThrough;
+        auto &faces=indexed?*cubeFaces:out;
+        constexpr std::array<unsigned,6> triangles{0,1,2,2,1,3};
         for(int axis=0;axis<3;axis++) for(int sign:{-1,1}) {
             const auto [lo,hi]=Item::meshBounds(id,axis);
             Cell neighbor=c;
@@ -1186,7 +1247,15 @@ inline std::vector<Vertex> mesh(const World &world,Chunk chunk,Cell origin={},st
                 if(axis!=1) face=Item::GrassSideOverlay;
             }
             float light=axis==1?(sign>0?1.f:.5f):axis==0?.6f:.8f;
-            for(int i:{0,1,2,2,1,3}) {
+            if(indexed && lo==std::array{0.,0.,0.} && hi==std::array{1.,1.,1.}) {
+                greedy.add(c,axis,sign,tile,face,tint);
+                continue;
+            }
+            const bool reverse=indexed && ((sign>0)==(axis==2));
+            for(unsigned vertex=0;vertex<(indexed?4u:6u);++vertex) {
+                // Keep the triangle diagonal and the original UV at each
+                // corner while orienting the indexed quad outward.
+                const int i=indexed?(reverse && (vertex==1 || vertex==2)?3-vertex:vertex):triangles[vertex];
                 int u=i&1,v=i>>1;
                 std::array<int,3> corner{};
                 corner[axis]=sign>0;
@@ -1194,10 +1263,11 @@ inline std::vector<Vertex> mesh(const World &world,Chunk chunk,Cell origin={},st
                 corner[axis==1?2:1]=1-v;
                 std::array<float,3> p{};
                 for(int k=0;k<3;++k) p[k]=float(c[k]-origin[k]+(corner[k]?hi[k]:lo[k]));
-                out.push_back({p[0],p[1],p[2],
+                faces.push_back({p[0],p[1],p[2],
                     float(u),float(v),float(tile),light,face,tint});
             }
         }
     });
+    if(cubeFaces) greedy.append(*cubeFaces,chunk,origin);
     return vertices;
 }

@@ -412,6 +412,20 @@ int main(int argc,char **argv) {
     for(int i=0;i<85;++i) system.tick(world,nobody);
     check(draw(system).solid.empty(),"Particles survived their vanilla maximum lifetime");
 
+    // bec's hit helper uses a single small chip on the struck face. Sample a
+    // later frame too: the firework flash formula used to grow it over time.
+    system.blockHit(world,{4,64,6},{4,64,5},2,Item::Stone,{Item::Stone,1,0xffffff});
+    for(int i=0;i<3;++i) {
+        const auto chip=draw(system);
+        check(chip.solid.size()==6 && chip.translucent.empty(),"A hit chip must use the terrain sprite pass");
+        const auto &a=chip.solid.front(),&b=chip.solid.back();
+        const auto width=std::hypot(a.x-b.x,a.z-b.z);
+        check(width>=.059 && width<=.121 && a.layer==float(Item::Stone) && a.face==cutoutFace,
+              "Hit chip must stay within the vanilla 0.06 to 0.12 block width");
+        system.tick(world,nobody);
+    }
+    system.clear();
+
     system.context(scene,Quality::Decreased);
     system.receive({Flame,false,scene,{},0,300},world,material);
     auto count=draw(system).solid.size()/6;

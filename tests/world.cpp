@@ -9,6 +9,17 @@ int main() {
     World w;
     constexpr int base=16*16*2*6;
     check(mesh(w,{-1,-1}).size()==base);
+    std::vector<Vertex> cubes;
+    check(mesh(w,{-1,-1},{-16,0,-16},nullptr,{},{},nullptr,&cubes).empty());
+    // The grass top and bedrock underside each become one tiled quad.
+    check(cubes.size()==8);
+    for(std::size_t i=0;i<cubes.size();i+=4) {
+        const auto &a=cubes[i],&b=cubes[i+1],&c=cubes[i+2],&d=cubes[i+3];
+        const float normalY=(b.z-a.z)*(c.x-a.x)-(b.x-a.x)*(c.z-a.z);
+        check(a.y==b.y && a.y==c.y && a.y==d.y);
+        check(normalY==(a.y==4?256.f:-256.f) && (a.y==4 || a.y==0));
+        check(a.u==0 && a.v==0 && d.u==16 && d.v==16);
+    }
     for(int x:{-33,-17,-16,-1,0,15,16,96,16000}) {
         check(w.get({x,3,-x})==1);
         check(w.get({x,4,-x})==0);

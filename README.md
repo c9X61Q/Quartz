@@ -6,6 +6,16 @@ Quartz 是独立项目，与 Mojang 或 Microsoft 无关联。本仓库的 Quart
 
 [下载预发行版本](https://github.com/c9X61Q/Quartz/releases) · [提交问题](https://github.com/c9X61Q/Quartz/issues) · [参与贡献](#参与贡献)
 
+## 实机演示
+
+<a href="https://github.com/c9X61Q/Quartz/blob/showcase/quartz-showcase.mp4"><img src="https://raw.githubusercontent.com/c9X61Q/Quartz/showcase/quartz-poster.jpg" alt="Quartz 实机宣传片封面，Mellow 光影下的树林" width="720"></a>
+
+[观看宣传片（30 秒，1080p）](https://github.com/c9X61Q/Quartz/blob/showcase/quartz-showcase.mp4) · [下载 MP4](https://raw.githubusercontent.com/c9X61Q/Quartz/showcase/quartz-showcase.mp4) · [查看跑分记录](docs/performance-2026-12-23.md)
+
+同一台机器、同一个本地 Java 1.8.9 服务器和同一机位，硬件 OpenGL、720p、视距 8，两边开启细致云层并关闭光影。两次独立采样取平均：**Quartz 约 1658 FPS，原版 Java 1.8.9 约 966 FPS**，Quartz 在这个场景约为原版的 **1.72 倍**。
+
+帧率上限可在「选项 → 视频设置 → 最大帧率」从 10 FPS 调到「无限制」。跑分时关闭「垂直同步」，修改后需重启游戏。片中还演示了 Vulkan 的挖掘粒子与 OpenGL 的 Mellow 光影切换。
+
 ## 参与贡献
 
 欢迎提交 bug 修复、原版行为对照、性能优化、文档和回归用例。对照以 **Java 版 1.8.9** 为准；如果准备改动协议、存档格式、生成规则或渲染架构，建议先开 Issue 说明现象、预期和影响范围。

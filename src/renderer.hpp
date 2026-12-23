@@ -4,6 +4,7 @@
 #include "weather.hpp"
 #include "skin.hpp"
 #include "item_glint.hpp"
+#include "clouds.hpp"
 #include <rhi/qrhi.h>
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -14,31 +15,97 @@
 using Tiles=std::array<QImage,Skin::totalTiles>;
 class Renderer {
     QRhi *gpu;
+    struct Bounds {
+        std::array<float,3> lo,hi;
+        static Bounds of(const std::vector<Vertex> &vertices) {
+            const auto &first=vertices.front();
+            Bounds result{{first.x,first.y,first.z},{first.x,first.y,first.z}};
+            for(const auto &v:vertices) {
+                result.lo={std::min(result.lo[0],v.x),std::min(result.lo[1],v.y),std::min(result.lo[2],v.z)};
+                result.hi={std::max(result.hi[0],v.x),std::max(result.hi[1],v.y),std::max(result.hi[2],v.z)};
+            }
+            return result;
+        }
+    };
+    class Frustum {
+        struct Plane {float x,y,z,w;};
+        std::array<Plane,6> planes;
+    public:
+        explicit Frustum(const QMatrix4x4 &clip) {
+            // Before QRhi's backend correction, the clip volume is -w..w
+            // on all three axes. The matrix operates relative to the eye.
+            for(int axis=0;axis<3;++axis) for(int side=0;side<2;++side) {
+                float s=side?1.f:-1.f;
+                planes[axis*2+side]={clip(3,0)+s*clip(axis,0),clip(3,1)+s*clip(axis,1),
+                                     clip(3,2)+s*clip(axis,2),clip(3,3)+s*clip(axis,3)};
+            }
+        }
+        bool intersects(const Bounds &bounds,float x,float y,float z) const {
+            for(const auto &p:planes) {
+                float a=x+(p.x>=0?bounds.hi[0]:bounds.lo[0]);
+                float b=y+(p.y>=0?bounds.hi[1]:bounds.lo[1]);
+                float c=z+(p.z>=0?bounds.hi[2]:bounds.lo[2]);
+                if(p.x*a+p.y*b+p.z*c+p.w<-.001f) return false;
+            }
+            return true;
+        }
+    };
     struct Buffer {
         std::unique_ptr<QRhiBuffer> data;
         int count=0,capacity=0;
     };
-    struct ChunkBuffers {Buffer solid,transparent;quint32 offset=0;};
+    struct CubeVertex {
+        float x,y,z;
+        // 9 bits for the tile, 5 per UV coordinate, 9 for overlay+1, 1 for emission.
+        quint32 material;
+        // Low 24 bits are tint; the high byte selects the face brightness.
+        quint32 shade;
+    };
+    static_assert(sizeof(CubeVertex)==20 && Item::TotalTiles<=512 && Item::GrassSideOverlay<256);
+    struct ChunkBuffers {
+        Buffer cubes,solid,transparent;
+        Bounds cubeBounds{},solidBounds{},transparentBounds{};
+        quint32 offset=0;
+    };
+    using ChunkDraw=std::pair<float,const ChunkBuffers*>;
     std::map<Chunk,ChunkBuffers> chunks;
+    std::vector<ChunkDraw> cubeOrder,solidOrder,transparentOrder;
     Buffer held,particles,ambientParticles,precipitation,drops,outline,avatar,shadow,debug;
     int model=-1;
     std::optional<Cell> outlined, meshOrigin;
     Item::Bounds outlinedBounds{};
-    std::unique_ptr<QRhiBuffer> uniforms,meshOffsets;
+    std::unique_ptr<QRhiBuffer> uniforms,meshOffsets,cubeIndices;
     std::array<std::unique_ptr<QRhiTexture>,2> atlas;
     std::unique_ptr<QRhiSampler> sampler;
-    std::unique_ptr<QRhiShaderResourceBindings> bindings,outlineBindings,shadowBindings,transparentBindings;
+    std::unique_ptr<QRhiShaderResourceBindings> bindings,cubeBindings,outlineBindings,shadowBindings,transparentBindings;
     std::unique_ptr<QRhiRenderPassDescriptor> scenePass;
-    std::unique_ptr<QRhiGraphicsPipeline> pipeline,outlinePipeline,shadowPipeline,transparentPipeline;
+    std::unique_ptr<QRhiGraphicsPipeline> pipeline,cubePipeline,outlinePipeline,shadowPipeline,transparentPipeline;
+    Clouds clouds;
     std::unique_ptr<Post::WorldPipeline> worldPost;
     struct PackClock {float elapsed=0,delta=0;int frame=0,ticks=6000;};
     PackClock packClock;
     bool packedMeshes=false;
     bool uploaded=false;
-    static QShader shader(QString stage) {
-        QFile file(QCoreApplication::applicationDirPath()+"/scene."+stage+".qsb");
+    static QShader shader(QString path) {
+        QFile file(path);
         if(!file.open(QIODevice::ReadOnly)) qFatal("Missing shader %s",qPrintable(file.fileName()));
         return QShader::fromSerialized(file.readAll());
+    }
+    void uploadCubes(Buffer &b,const std::vector<Vertex> &vertices,QRhiResourceUpdateBatch *updates) {
+        b.count=int(vertices.size());
+        if(!b.count) {b.data.reset();return;}
+        std::vector<CubeVertex> packed;
+        packed.reserve(vertices.size());
+        for(const auto &v:vertices) {
+            const auto overlay=v.face>=0?quint32(v.face)+1:0;
+            const quint32 material=quint32(v.layer) | (quint32(v.u)<<9) | (quint32(v.v)<<14)
+                | (overlay<<19) | (quint32(v.face==-6.f)<<28);
+            const quint32 light=v.light==.5f?0:v.light==.6f?1:v.light==.8f?2:3;
+            packed.push_back({v.x,v.y,v.z,material,quint32(v.tint) | (light<<24)});
+        }
+        b.data.reset(gpu->newBuffer(QRhiBuffer::Immutable,QRhiBuffer::VertexBuffer,b.count*sizeof(CubeVertex)));
+        if(!b.data->create()) qFatal("Terrain vertex allocation failed");
+        updates->uploadStaticBuffer(b.data.get(),packed.data());
     }
     void upload(Buffer &b,const std::vector<Vertex> &vertices,QRhiResourceUpdateBatch *updates,bool streaming=false,
                 const World *world=nullptr,Cell origin={},bool hand=false) {
@@ -98,6 +165,7 @@ public:
         // QRhi's OpenGL backend emulates uniform buffers with per-program
         // uniforms. Distinct bindings force it to upload the same frame data
         // when switching from the world program to the line program.
+        cubeBindings=makeBindings();
         outlineBindings=makeBindings();
         shadowBindings=makeBindings();
         transparentBindings=makeBindings();
@@ -126,11 +194,12 @@ public:
         return true;
     }
     void clearWorldPack() {worldPost.reset();}
-    void prepare(QRhiRenderTarget *target) {
+    void prepare(QRhiRenderTarget *target,const QImage &cloudTexture) {
         const auto descriptor=target->renderPassDescriptor();
         if(scenePass && scenePass->isCompatible(descriptor)) return;
         auto compatiblePass=std::unique_ptr<QRhiRenderPassDescriptor>(descriptor->newCompatibleRenderPassDescriptor());
-        auto vertexShader=shader("vert"),fragmentShader=shader("frag");
+        const QString shaderDir=QCoreApplication::applicationDirPath()+"/";
+        auto vertexShader=shader(shaderDir+"scene.vert.qsb"),fragmentShader=shader(shaderDir+"scene.frag.qsb");
         QRhiVertexInputLayout layout;
         using A=QRhiVertexInputAttribute;
         layout.setBindings({{sizeof(Vertex)},{3*sizeof(float),QRhiVertexInputBinding::PerInstance}});
@@ -154,6 +223,19 @@ public:
         pipeline->setDepthWrite(true);
         setBlends(*pipeline,{});
         if(!pipeline->create()) qFatal("Graphics pipeline failed");
+        cubePipeline.reset(gpu->newGraphicsPipeline());
+        configure(*cubePipeline);
+        QRhiVertexInputLayout cubeLayout;
+        cubeLayout.setBindings({{sizeof(CubeVertex)},{3*sizeof(float),QRhiVertexInputBinding::PerInstance}});
+        cubeLayout.setAttributes({{0,0,A::Float3,0},{0,1,A::UInt,12},{0,2,A::UInt,16},{1,3,A::Float3,0}});
+        cubePipeline->setVertexInputLayout(cubeLayout);
+        cubePipeline->setShaderStages({{QRhiShaderStage::Vertex,shader(shaderDir+"terrain.vert.qsb")},
+                                       {QRhiShaderStage::Fragment,shader(shaderDir+"terrain.frag.qsb")}});
+        cubePipeline->setShaderResourceBindings(cubeBindings.get());
+        cubePipeline->setDepthWrite(true);
+        cubePipeline->setCullMode(QRhiGraphicsPipeline::Back);
+        setBlends(*cubePipeline,{});
+        if(!cubePipeline->create()) qFatal("Indexed terrain pipeline failed");
         outlinePipeline.reset(gpu->newGraphicsPipeline());
         configure(*outlinePipeline);
         outlinePipeline->setShaderResourceBindings(outlineBindings.get());
@@ -179,6 +261,8 @@ public:
         transparentPipeline->setDepthWrite(false);
         setBlends(*transparentPipeline,blend);
         if(!transparentPipeline->create()) qFatal("Transparent terrain pipeline failed");
+        clouds.prepare(gpu,target,compatiblePass.get(),cloudTexture,shader(shaderDir+"cloud.vert.qsb"),
+                       shader(shaderDir+"cloud.frag.qsb"),depthOutput);
         scenePass=std::move(compatiblePass);
     }
     void draw(QRhiCommandBuffer *cb,QRhiRenderTarget *rt,World &world,const Tiles &textures,Cell origin,QVector3D eye,
@@ -188,7 +272,8 @@ public:
               const std::vector<Vertex> &shadows,const std::vector<Vertex> &lines,
               int distance,int effect,bool firstPerson,std::span<const std::uint32_t> grassColors,
               std::span<const std::uint32_t> foliageColors,int dayTime,Immersion::Medium medium,Immersion::Fog fog,
-              Weather::Strength weather,const std::vector<Vertex> &weatherMesh,const Tripwire::Models &tripwireModels) {
+              Weather::Strength weather,const std::vector<Vertex> &weatherMesh,const Tripwire::Models &tripwireModels,
+              const QImage &cloudTexture,int cloudMode,int cloudTicks) {
         const float sun=Daylight::sunlight(dayTime,weather.daylight(),partial);
         const float clearSun=Daylight::sunlight(dayTime,1,partial);
         if(packedMeshes!=bool(worldPost)) {
@@ -221,7 +306,8 @@ public:
         if(firstPerson) modelView.translate(0,0,-.1f);
         modelView.rotate(pitch,1,0,0);
         modelView.rotate(yaw+180.f,0,1,0);
-        auto vp=gpu->clipSpaceCorrMatrix()*projection*modelView;
+        const auto clip=projection*modelView;
+        auto vp=gpu->clipSpaceCorrMatrix()*clip;
         handProjection.perspective(70*mediumZoom,aspect,.05f,160);
         auto handTransform=hand.transform(view,partial);
         QMatrix4x4 arm=gpu->clipSpaceCorrMatrix()*handProjection*handTransform;
@@ -245,6 +331,12 @@ public:
         updates->updateDynamicBuffer(uniforms.get(),128,32,vectors);
         updates->updateDynamicBuffer(uniforms.get(),160,32,handLight);
         const auto sky=clearColor(0,clearSun,fog,weather);
+        const bool drawClouds=!worldPost && cloudMode!=0 && distance>=4;
+        const bool fancyClouds=cloudMode==2;
+        const Vec camera{double(origin[0])+eye.x(),double(origin[1])+eye.y(),double(origin[2])+eye.z()};
+        if(drawClouds)
+            clouds.update(updates,cloudTexture,vp,camera,cloudTicks+double(partial),dayTime,partial,
+                          fancyClouds,distance,effect,sky,fog,weather);
         const float atmosphere[]={sky.redF(),sky.greenF(),sky.blueF(),sun};
         updates->updateDynamicBuffer(uniforms.get(),192,16,atmosphere);
         const float fogParams[4]={fog.density,Item::ExperienceBottle,Item::ItemGlintTile,float(ItemGlint::millis())};
@@ -258,19 +350,33 @@ public:
         int cz=origin[2]/16+int(std::floor(eye.z()/16));
         world.streamAround({cx,cz},distance+2);
         auto range=[&](Chunk key){return std::max(std::abs(cx-key.first),std::abs(cz-key.second));};
+        int resident=0;
         std::erase_if(chunks,[&](const auto &e){
             // Keep the last ring ready when a player walks back across the
             // same chunk edge. Server unloads still invalidate immediately.
-            return range(e.first)>distance+1 || !world.cached(e.first);
+            const int r=range(e.first);
+            if(r>distance+1 || !world.cached(e.first)) return true;
+            resident+=r<=distance;
+            return false;
         });
         if(rebased && qEnvironmentVariableIsSet("QUARTZ_CHUNK_TRACE"))
             qInfo()<<"Camera origin changed; retained chunk meshes:"<<chunks.size();
         std::erase_if(world.dirty,[&](Chunk key){return !chunks.contains(key);});
+        unsigned quadCount=0;
         auto rebuild=[&](Chunk key) {
             auto &buffers=chunks[key];
             Cell anchor{key.first*16,0,key.second*16};
-            std::vector<Vertex> transparent;
-            upload(buffers.solid,mesh(world,key,anchor,&transparent,grassColors,foliageColors,&tripwireModels),updates,false,&world,anchor);
+            std::vector<Vertex> cubes,transparent;
+            auto solid=mesh(world,key,anchor,&transparent,grassColors,foliageColors,&tripwireModels,
+                            packedMeshes?nullptr:&cubes);
+            if(!packedMeshes) {
+                if(!cubes.empty()) buffers.cubeBounds=Bounds::of(cubes);
+                if(!solid.empty()) buffers.solidBounds=Bounds::of(solid);
+                if(!transparent.empty()) buffers.transparentBounds=Bounds::of(transparent);
+                quadCount=std::max(quadCount,unsigned(cubes.size()/4));
+                uploadCubes(buffers.cubes,cubes,updates);
+            }
+            upload(buffers.solid,solid,updates,false,&world,anchor);
             upload(buffers.transparent,transparent,updates,false,&world,anchor);
             world.dirty.erase(key);
         };
@@ -280,7 +386,8 @@ public:
         auto budget=[&] {return built==0 || (built<4 && meshTime.nsecsElapsed()<4'000'000);};
         // Existing meshes remain visible until rebuilt. Give edits priority,
         // then fill new terrain from the player outward over multiple frames.
-        for(int pass=0;pass<2 && budget();++pass)
+        for(int pass=0;pass<2 && budget();++pass) {
+            if(pass==0?world.dirty.empty():resident==(2*distance+1)*(2*distance+1)) continue;
             for(int r=0;r<=distance && budget();++r)
                 for(int dx=-r;dx<=r && budget();++dx) for(int dz=-r;dz<=r && budget();++dz) {
                     if(std::max(std::abs(dx),std::abs(dz))!=r) continue;
@@ -289,6 +396,21 @@ public:
                         rebuild(key);++built;
                     }
                 }
+        }
+        // Every chunk uses the same index sequence. Grow the shared buffer
+        // only when a newly built mesh exceeds the largest batch so far.
+        const auto indexBytes=quadCount*6*sizeof(quint32);
+        if(indexBytes && (!cubeIndices || cubeIndices->size()<indexBytes)) {
+            std::vector<quint32> indices(std::bit_ceil(quadCount)*6);
+            for(quint32 q=0;q<indices.size()/6;++q) {
+                const quint32 offsets[]{0,1,2,2,1,3};
+                for(int i=0;i<6;++i) indices[q*6+i]=q*4+offsets[i];
+            }
+            cubeIndices.reset(gpu->newBuffer(QRhiBuffer::Immutable,QRhiBuffer::IndexBuffer,
+                                             indices.size()*sizeof(quint32)));
+            if(!cubeIndices->create()) qFatal("Terrain index allocation failed");
+            updates->uploadStaticBuffer(cubeIndices.get(),indices.data());
+        }
         // Only the chunk-to-frame translation changes when the camera rebases.
         using Offset=std::array<float,3>;
         std::vector<Offset> offsets{{0,0,0}};
@@ -352,12 +474,34 @@ public:
             cb->setVertexInput(0,2,input);
             cb->draw(b.count);
         };
-        std::vector<std::pair<float,const ChunkBuffers*>> transparent;
-        for(const auto &[pos,b]:chunks) if(range(pos)<=distance && b.transparent.count) {
-            float dx=(pos.first*16+8-origin[0])-eye.x(),dz=(pos.second*16+8-origin[2])-eye.z();
-            transparent.emplace_back(dx*dx+dz*dz,&b);
+        const Frustum frustum(clip);
+        cubeOrder.clear();
+        solidOrder.clear();
+        transparentOrder.clear();
+        for(const auto &[pos,b]:chunks) if(range(pos)<=distance) {
+            const float dx=float(pos.first*16-origin[0])-eye.x();
+            const float dy=float(-origin[1])-eye.y();
+            const float dz=float(pos.second*16-origin[2])-eye.z();
+            const float distanceSquared=(dx+8)*(dx+8)+(dz+8)*(dz+8);
+            if(!packedMeshes && b.cubes.count && frustum.intersects(b.cubeBounds,dx,dy,dz))
+                cubeOrder.emplace_back(distanceSquared,&b);
+            if(!packedMeshes && b.solid.count && frustum.intersects(b.solidBounds,dx,dy,dz))
+                solidOrder.emplace_back(distanceSquared,&b);
+            if(b.transparent.count && (packedMeshes || frustum.intersects(b.transparentBounds,dx,dy,dz)))
+                transparentOrder.emplace_back(distanceSquared,&b);
         }
-        std::sort(transparent.begin(),transparent.end(),[](const auto &a,const auto &b){return a.first>b.first;});
+        auto nearFirst=[](const auto &a,const auto &b){return a.first<b.first;};
+        std::sort(cubeOrder.begin(),cubeOrder.end(),nearFirst);
+        std::sort(solidOrder.begin(),solidOrder.end(),nearFirst);
+        // Keep the original order for transparent chunks at the same distance
+        // even when an entirely off-screen chunk drops out of the draw list.
+        if(packedMeshes)
+            std::sort(transparentOrder.begin(),transparentOrder.end(),[](const auto &a,const auto &b){return a.first>b.first;});
+        else
+            std::sort(transparentOrder.begin(),transparentOrder.end(),[](const auto &a,const auto &b){
+                if(a.first!=b.first) return a.first>b.first;
+                return a.second->offset<b.second->offset;
+            });
         if(worldPost) {
             const auto eyeBlock=Post::blockAt(eye,origin);
             const float skyLight=world.cached({eyeBlock[0]>>4,eyeBlock[2]>>4}) &&
@@ -376,9 +520,9 @@ public:
             if(avatar.count) {worldPost->use(cb,Post::WorldPipeline::Entities);drawBuffer(avatar);}
             if(visible) {worldPost->use(cb,Post::WorldPipeline::Hand);drawBuffer(held);}
             worldPost->beginTranslucent(cb,capture);
-            if(!transparent.empty()) {
+            if(!transparentOrder.empty()) {
                 worldPost->use(cb,Post::WorldPipeline::Water);
-                for(const auto &[_,buffer]:transparent) drawBuffer(buffer->transparent,buffer->offset);
+                for(const auto &[_,buffer]:transparentOrder) drawBuffer(buffer->transparent,buffer->offset);
             }
             if(ambientParticles.count) {
                 worldPost->use(cb,Post::WorldPipeline::AmbientParticles);
@@ -393,10 +537,24 @@ public:
             return;
         }
         cb->beginPass(rt,clearColor(effect,clearSun,fog,weather),{1,0},updates);
+        const QRhiViewport viewport{0,0,w,h,.1f,1.f};
+        // bfk draws clouds before terrain below cloud height and after the
+        // transparent pass above it. The first-person pass is always last.
+        if(drawClouds && camera[1]<128.) clouds.draw(cb,fancyClouds,viewport);
+        if(!cubeOrder.empty()) {
+            cb->setGraphicsPipeline(cubePipeline.get());
+            cb->setShaderResources();
+            cb->setViewport(viewport);
+            for(const auto &[_,b]:cubeOrder) {
+                QRhiCommandBuffer::VertexInput input[]={{b->cubes.data.get(),0},{meshOffsets.get(),b->offset}};
+                cb->setVertexInput(0,2,input,cubeIndices.get(),0,QRhiCommandBuffer::IndexUInt32);
+                cb->drawIndexed(b->cubes.count/4*6);
+            }
+        }
         cb->setGraphicsPipeline(pipeline.get());
         cb->setShaderResources();
-        cb->setViewport({0,0,w,h,.1f,1.f});
-        for(const auto &[key,b]:chunks) if(range(key)<=distance) drawBuffer(b.solid,b.offset);
+        cb->setViewport(viewport);
+        for(const auto &[_,b]:solidOrder) drawBuffer(b->solid,b->offset);
         drawBuffer(drops);
         drawBuffer(avatar);
         drawBuffer(particles);
@@ -405,10 +563,10 @@ public:
             cb->setShaderResources();
             drawBuffer(shadow);
         }
-        if(!transparent.empty() || ambientParticles.count || precipitation.count) {
+        if(!transparentOrder.empty() || ambientParticles.count || precipitation.count) {
             cb->setGraphicsPipeline(transparentPipeline.get());
             cb->setShaderResources();
-            for(auto &[_,b]:transparent) drawBuffer(b->transparent,b->offset);
+            for(const auto &[_,b]:transparentOrder) drawBuffer(b->transparent,b->offset);
             drawBuffer(ambientParticles);
             drawBuffer(precipitation);
         }
@@ -418,6 +576,7 @@ public:
             if(selection) drawBuffer(outline);
             drawBuffer(debug);
         }
+        if(drawClouds && camera[1]>=128.) clouds.draw(cb,fancyClouds,viewport);
         if(visible) {
             cb->setGraphicsPipeline(pipeline.get());
             cb->setShaderResources();

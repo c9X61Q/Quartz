@@ -41,6 +41,7 @@ class Flat {
     float serverFlySpeed=.05f;
     Motion motion;
     Tiles textures;
+    QImage cloudsTexture;
     Tripwire::Models tripwireModels;
     ArmorModel::Textures armorTextures;
     std::vector<std::uint32_t> grassColors,foliageColors;
@@ -1489,6 +1490,7 @@ public:
         widgets=assets.texture("gui/widgets");
         icons=assets.texture("gui/icons");
         waterOverlayTexture=assets.texture("misc/underwater");
+        cloudsTexture=assets.texture("environment/clouds");
         textures[Item::RainWeatherTile]=assets.texture("environment/rain");
         textures[Item::SnowWeatherTile]=assets.texture("environment/snow");
         textures[Item::SnowyGrassSide]=assets.texture("blocks/grass_side_snowed");
@@ -1704,6 +1706,7 @@ public:
     }
     void swapResources(Flat &other) {
         std::swap(textures,other.textures);
+        std::swap(cloudsTexture,other.cloudsTexture);
         std::swap(tripwireModels,other.tripwireModels);
         std::swap(armorTextures,other.armorTextures);
         std::swap(grassColors,other.grassColors);
@@ -2743,9 +2746,10 @@ public:
         if(remote) remote->movement(motion.feet(),camera.yaw,camera.pitch,motion.grounded,sneaking,fast);
         else {collectDrops();collectOrbs();collectArrows();}
     }
+    const QImage &cloudTexture() const {return cloudsTexture;}
     void render(Renderer &renderer,QRhiCommandBuffer *cb,QRhiRenderTarget *rt,float aspect,bool bobbing,float fov,
                 bool showTarget,int perspective,bool hitboxes,int distance,int effect,
-                const std::array<bool,6> &layers,bool compactHeldItems,bool fancy) {
+                const std::array<bool,6> &layers,bool compactHeldItems,bool fancy,int clouds) {
         auto view=camera.sample(motion.feet(),partial,bobbing,fov);
         if(survival.hurtTime>0) {
             float t=(survival.hurtTime-partial)/10.f;
@@ -3105,11 +3109,14 @@ public:
                                                    tickCount,partial,conditions.rain,fancy);
         renderer.draw(cb,rt,terrain,textures,origin,eyeLocal,view,cameraView.yaw,cameraView.pitch,damaged,aspect,
                       hand,partial,dig.stage(),showTarget && !perspective && mode!=3,selection,particles,dropMeshes,model,shadows,debugLines,
-                      distance,effect,perspective==0,grassColors,foliageColors,daylight.time,medium,fog,conditions,precipitation,tripwireModels);
+                      distance,effect,perspective==0,grassColors,foliageColors,daylight.time,medium,fog,conditions,precipitation,tripwireModels,
+                      cloudsTexture,remote && remote->worldDimension()!=0?0:clouds,tickCount);
+    }
+    bool hasWaterOverlay(int perspective) const {
+        return !perspective && mode!=3 && Breathing::eyesInWater(terrain,eye(motion.feet()))==true;
     }
     void paintWaterOverlay(QPainter &p,const QRect &viewport,int perspective) {
-        if(perspective || mode==3 || viewport.isEmpty() ||
-           Breathing::eyesInWater(terrain,eye(motion.feet()))!=true) return;
+        if(viewport.isEmpty() || !hasWaterOverlay(perspective)) return;
         const int level=immersionLight.eye;
         auto &tile=waterOverlayTiles[level];
         if(tile.isNull()) {

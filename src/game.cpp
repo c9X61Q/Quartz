@@ -110,7 +110,8 @@ class Game final : public QRhiWidget {
                  ServerList,DirectConnect,ServerForm,ServerDelete,ConnectingServer,ServerError};
     enum Action {Single=1,Multi,Realms,Quit,TitleOptions,Resume,Leave,Respawn,Done,NewWorld,OpenWorld,
         Rename,Delete,Copy,MakeWorld,CancelCreate,ChangeMode,MoreOptions,BackCreate,Commands,ChangeType,MapFeatures,Distance,
-        Fov,Sensitivity,Bobbing,ParticleSetting,GraphicsQuality,GuiScale,Invert,FullScreen,CompactHeldItems,OpenSkin,OpenSecret,OpenSound,OpenStream,
+        Fov,Sensitivity,Bobbing,ParticleSetting,GraphicsQuality,CloudSetting,GuiScale,Invert,FullScreen,MaxFramerate,VSync,
+        CompactHeldItems,OpenSkin,OpenSecret,OpenSound,OpenStream,
         OpenVideo,OpenControls,OpenLanguage,OpenChatSettings,OpenPack,OpenSnooper,RealmNotices,
         Difficulty,ImportPack,ClearPack,OpenShaders,ShaderFolder,ShaderZip,ShaderToggle,ShaderClear,Master,Blocks,Players,WeatherVolume,
         English,Chinese,Unicode,ChatVisible,ChatColors,ChatLinks,ChatPrompt,ChatOpacity,ChatWidth,ChatScale,ChatFocused,ChatUnfocused,
@@ -157,7 +158,7 @@ class Game final : public QRhiWidget {
     std::array<bool,6> skinLayers{};
     bool showCape=prefs.value("skin/cape",true).toBool();
     QByteArray splash;
-    QTimer timer;
+    QTimer timer,frameTimer;
     QElapsedTimer elapsed,frameClock;
     QList<Button> buttons;
     QRect listArea;
@@ -166,7 +167,10 @@ class Game final : public QRhiWidget {
     float sensitivity=std::clamp(prefs.value("sensitivity",.5).toFloat(),0.f,1.f);
     int fov=std::clamp(prefs.value("fov",70).toInt(),30,110);
     int distance=std::clamp(prefs.value("distance",5).toInt(),2,16);
+    // Vanilla's slider uses 10 FPS steps, with 260 representing no cap.
+    int maxFramerate=10*std::clamp(prefs.value("maxFramerate",120).toInt()/10,1,26);
     bool fancyGraphics=prefs.value("fancyGraphics",true).toBool();
+    int cloudSetting=std::clamp(prefs.value("clouds",2).toInt(),0,2);
     bool bobbing=prefs.value("bobbing",true).toBool(),hideHud=false,invert=prefs.value("invert",false).toBool();
     int particleSetting=std::clamp(prefs.value("particles",0).toInt(),0,2);
     bool compactHeldItems=prefs.value("compactHeldItems",false).toBool();
@@ -223,6 +227,14 @@ class Game final : public QRhiWidget {
     }
     bool inGame() const {return world && screen==Play && !world->dead();}
     bool textScreen() const {return screen==Create || screen==More || screen==Chat || screen==DirectConnect || screen==ServerForm;}
+    void scheduleFrame() {
+        if(!inGame() || !isVisible() || isMinimized() || frameTimer.isActive()) return;
+        // Coast on the normal Qt event loop when uncapped. Only request the
+        // next frame once the preceding one has reached the backing store.
+        const qint64 remaining=maxFramerate==260?0:
+            (1000000000LL+maxFramerate-1)/maxFramerate-frameClock.nsecsElapsed();
+        frameTimer.start(int((std::max(0LL,remaining)+999999)/1000000));
+    }
     void capture(bool active) {
         held={}; dragging=0; smoothDelta={}; down.clear();
         if(world) {world->cancelDig();world->stopUse();world->keys.clear();}
@@ -258,6 +270,7 @@ class Game final : public QRhiWidget {
             hostField.blink.restart();hostField.show();
         } else hostField.hide();
         capture(next==Play || next==ModePicker);
+        if(!inGame()) frameTimer.stop();
         layoutField();
         if(textScreen()) field.setFocus();
         overlay.update();
@@ -835,7 +848,6 @@ public:
             if(invert) delta.setY(-delta.y());
             if(smooth) smoothDelta+=delta;
             else world->look(delta,sensitivity);
-            update();
         };
         auto lines=assets.read("texts/splashes.txt").trimmed().split('\n');
         splash=lines.at(QRandomGenerator::global()->bounded(int(lines.size()))).trimmed();
@@ -861,6 +873,16 @@ public:
         }
         applyProfileSkin();
         elapsed.start();frameClock.start();
+        frameTimer.setSingleShot(true);
+        frameTimer.setTimerType(Qt::PreciseTimer);
+        connect(&frameTimer,&QTimer::timeout,this,[this]{
+            if(!inGame() || !isVisible() || isMinimized()) return;
+            // The normal HUD changes on input/ticks. The frame graph and
+            // the underwater texture still follow every rendered frame.
+            if(debug || world->hasWaterOverlay(perspective)) overlay.update();
+            update();
+        });
+        connect(this,&QRhiWidget::frameSubmitted,this,[this]{scheduleFrame();});
         connect(&timer,&QTimer::timeout,this,[this]{step();});
         timer.setTimerType(Qt::PreciseTimer);
         timer.start(33);
@@ -941,6 +963,11 @@ public:
         }
         if(world && now-lastSave>=15000) saveWorld();
         if(now>=nextFps) {fps=frames;frames=0;nextFps=now+1000;}
+        if(inGame()) {
+            overlay.update();
+            scheduleFrame();
+            return;
+        }
         overlay.update();
         if(field.isVisible()) field.update();
         if(hostField.isVisible()) hostField.update();
@@ -999,12 +1026,13 @@ public:
                 shaderError.clear();
             }
         }
-        if(!worldPackActive) {renderer->clearWorldPack();renderer->prepare(target);}
+        if(!worldPackActive) {renderer->clearWorldPack();renderer->prepare(target,world->cloudTexture());}
         if(screen==Play || screen==ModePicker || screen==Chat || screen==InventoryPage)
             world->interpolate(std::clamp((elapsed.elapsed()-lastTick)/50.f,0.f,1.f));
         if(post) post->clearSceneColors(cb,Renderer::clearColor());
         world->render(*renderer,cb,target,float(size.width())/size.height(),bobbing,fov,!hideHud && !world->dead(),
-                      perspective,hitboxes,distance,!shaderPack && shaderEnabled?effect:0,skinLayers,compactHeldItems,fancyGraphics);
+                      perspective,hitboxes,distance,!shaderPack && shaderEnabled?effect:0,skinLayers,compactHeldItems,
+                      fancyGraphics,cloudSetting);
         if(post) post->draw(cb,output,elapsed.elapsed()/1000.f,frameSeconds,shaderFrameCounter);
         shaderFrameCounter=(shaderFrameCounter+1)%720720;
         renderMs=sample.nsecsElapsed()/1e6f;
@@ -1012,7 +1040,7 @@ public:
     void button(int x,int y,int w,QByteArray label,int id,bool enabled=true,int h=20) {
         buttons.append({{x,y,w,h},std::move(label),id,enabled});
     }
-    bool slider(int id) const {return (id>=ChatOpacity && id<=ChatUnfocused) || id==Sensitivity || id==Fov || id==Master || id==Blocks || id==Players || id==WeatherVolume || id==Distance;}
+    bool slider(int id) const {return (id>=ChatOpacity && id<=ChatUnfocused) || id==Sensitivity || id==Fov || id==Master || id==Blocks || id==Players || id==WeatherVolume || id==Distance || id==MaxFramerate;}
     float ratio(int id) const {
         switch(id) {
         case ChatOpacity:return chatOpacity;
@@ -1027,6 +1055,7 @@ public:
         case Players:return sound.players;
         case WeatherVolume:return sound.weather;
         case Distance:return (distance-2)/14.f;
+        case MaxFramerate:return (maxFramerate-10)/250.f;
         default:return 0;
         }
     }
@@ -1529,6 +1558,15 @@ public:
             button(left,oy+60,150,trKey("options.particles")+": "+trKey(particleLevels[particleSetting]),ParticleSetting);
             button(right,oy+60,150,trKey("soundCategory.weather")+": "+
                    trKey(fancyGraphics?"options.graphics.fancy":"options.graphics.fast"),GraphicsQuality);
+            auto fpsLimit=maxFramerate==260?(language.zh?QByteArray("无限制"):trKey("options.framerateLimit.max")):
+                QByteArray::number(maxFramerate)+" FPS";
+            button(left,oy+84,150,(language.zh?QByteArray("最大帧率"):trKey("options.framerateLimit"))+": "+fpsLimit,MaxFramerate);
+            const auto vsync=prefs.value("vsync",true).toBool();
+            button(right,oy+84,150,(language.zh?QByteArray("垂直同步"):QByteArray("VSync"))+": "+
+                   trKey(vsync?"options.on":"options.off")+(language.zh?"（重启生效）":" (Restart)"),VSync);
+            const char *cloudLevels[]={"options.off","options.graphics.fast","options.graphics.fancy"};
+            button(left,oy+108,150,trKey("options.renderClouds")+": "+trKey(cloudLevels[cloudSetting]),
+                   CloudSetting);
             done();
             break;
         }
@@ -1657,6 +1695,7 @@ public:
             case Sensitivity:sensitivity=value;prefs.setValue("sensitivity",value);break;
             case Fov:fov=qRound(30+80*value);prefs.setValue("fov",fov);break;
             case Distance:distance=qRound(2+14*value);prefs.setValue("distance",distance);break;
+            case MaxFramerate:maxFramerate=10+10*qRound(25*value);prefs.setValue("maxFramerate",maxFramerate);break;
             case Master:sound.master=value;prefs.setValue("volume/master",value);break;
             case Blocks:sound.blocks=value;prefs.setValue("volume/blocks",value);break;
             case Players:sound.players=value;prefs.setValue("volume/players",value);break;
@@ -1795,7 +1834,9 @@ public:
         case ChangeType:newType=static_cast<worldgen::Preset>((int(newType)+1)%4);break;
         case MapFeatures:newMapFeatures=!newMapFeatures;break;
         case Bobbing:bobbing=!bobbing;prefs.setValue("bobbing",bobbing);break;
+        case VSync:prefs.setValue("vsync",!prefs.value("vsync",true).toBool());break;
         case GraphicsQuality:fancyGraphics=!fancyGraphics;prefs.setValue("fancyGraphics",fancyGraphics);break;
+        case CloudSetting:cloudSetting=(cloudSetting+1)%3;prefs.setValue("clouds",cloudSetting);break;
         case ParticleSetting:
             particleSetting=(particleSetting+1)%3;
             prefs.setValue("particles",particleSetting);
@@ -1882,7 +1923,7 @@ public:
         }
         if(inGame()) {
             gameplayPress(controls.action(-int(e->button())),e->modifiers());
-            update();return;
+            return;
         }
         if(screen==InventoryPage) {
             world->inventoryPress(e->pos()/scale-inventoryOrigin(),e->button(),e->modifiers().testFlag(Qt::ShiftModifier));
@@ -2131,6 +2172,7 @@ int main(int argc,char **argv) {
     format.setVersion(3,3);
     format.setProfile(QSurfaceFormat::CoreProfile);
     format.setDepthBufferSize(24);
+    format.setSwapInterval(QSettings("Quartz","Game").value("vsync",true).toBool()?1:0);
     QSurfaceFormat::setDefaultFormat(format);
     QApplication app(argc,argv);
     app.setOrganizationName("Quartz");

@@ -80,7 +80,7 @@ jobs:
           Copy-Item launcher/target/release/quartz-launcher.exe "$package/bin/"
           & "$env:QT_ROOT_DIR/bin/windeployqt.exe" --release --no-translations "$package/bin/quartz.exe"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          foreach ($file in @("quartz.exe","quartz-launcher.exe","scene.vert.qsb","scene.frag.qsb","Qt6Core.dll","platforms/qwindows.dll")) {
+          foreach ($file in @("quartz.exe","quartz-launcher.exe","scene.vert.qsb","scene.frag.qsb","terrain.vert.qsb","terrain.frag.qsb","cloud.vert.qsb","cloud.frag.qsb","Qt6Core.dll","platforms/qwindows.dll")) {
             if (-not (Test-Path "$package/bin/$file")) { throw "Missing $file" }
           }
           Compress-Archive -Path $package -DestinationPath quartz-windows-x86_64.zip

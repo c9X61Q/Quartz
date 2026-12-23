@@ -62,7 +62,8 @@ class System {
     struct Emitter {std::uint64_t entity;bool magic;int remaining=2;};
     struct Firework {Vec at,speed;std::vector<FireworkStar> stars;int age=0;bool twinkle;};
     struct DelayedSound {const char *name;Vec at;float pitch;int ticks;};
-    static constexpr int FireworkFlash=-1;
+    // Internal particle types share Sprite::type with the protocol IDs (0+).
+    enum {FireworkFlash=-1,HitChip=-2};
     static constexpr int capacity=4096;
     std::vector<Sprite> sprites;
     std::vector<Emitter> emitters;
@@ -376,8 +377,6 @@ class System {
         }
         return false;
     }
-    static constexpr int HitChip=-1;
-
     void chip(int type,Vec position,Vec velocity,Surface surface,bool applyVelocity=true) {
         if(!surface.tile || sprites.size()>=capacity) return;
         auto p=base(type,position);
