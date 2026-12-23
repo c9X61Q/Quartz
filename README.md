@@ -6,7 +6,7 @@ Quartz 是独立项目，与 Mojang 或 Microsoft 无关联。本仓库的 Quart
 
 ## 运行与构建
 
-图形启动器由 Rust + Tauri 编写，游戏由 C++20 / Qt 运行。解压发布包后，在 Linux 运行 `bin/quartz-launcher`，在 Windows 运行 `bin/quartz-launcher.exe`。保留解压后的目录结构，再在启动器里选原版 JAR 和渲染后端。
+图形启动器由 Rust + Tauri 编写，游戏由 C++20 / Qt 运行。解压发布包后，在 Linux 运行 `bin/quartz-launcher`，在 Windows 运行 `bin/quartz-launcher.exe`。保留解压后的目录结构。在「设置」选择本机的 `1.8.9.jar` 资源文件和渲染后端，然后回到「游戏」点击「启动 Quartz」。启动器只运行 Quartz 游戏，不下载或启动 Java 版实例。
 
 Linux x86-64 预发行包针对 Debian 13（Qt 6.8.2），使用系统 Qt、WebKitGTK 4.1 和显卡驱动。渲染器使用 Qt 私有接口，其他发行版建议重新编译。Windows x86-64 需要 WebView2 Runtime；使用 Vulkan 需要相应的显卡驱动。第三方光影还依赖系统的 C 预处理器，可先用默认渲染验收运行环境。
 
@@ -45,9 +45,11 @@ ctest --test-dir build --output-on-failure
 
 「选项 → 视频设置 → 紧凑手持」默认关闭。打开后，第一人称的剑和其他扁平物品使用 Quartz 早期的小模型；方块、第三人称和物品栏的显示不受影响。可用 `xvfb-run -a tests/compact-hand-ui.sh build opengl` 或将末尾改为 `vulkan` 验证开关和重启后的设置。
 
-## 正版账号和皮肤
+## 玩家档案和皮肤
 
-在启动器的「应用配置」中填写 Quartz 自己的 Microsoft Entra 公共客户端应用 ID，也可以通过 `QUARTZ_MICROSOFT_CLIENT_ID` 指定。应用需支持个人 Microsoft 账号、允许设备代码流，并获得 Minecraft Java 游戏服务授权。应用 ID 是公开配置；这里不需要配置应用密钥，也不要填写账号密码。登录授权在微软页面完成。
+启动器默认使用离线档案 `Steve`。可在「玩家档案」添加、切换或移除自己保存的离线昵称；切换会保存在本机，下次启动沿用。离线档案使用 Steve 皮肤，昵称用于单人聊天和连接不要求正版验证的服务器。离线档案不包含 Microsoft 凭据，也不能用于加入要求正版登录的服务器。
+
+需要同步正版档案时，可展开「Microsoft 账号与皮肤」，在「应用配置」中填写 Quartz 自己的 Microsoft Entra 公共客户端应用 ID，也可以通过 `QUARTZ_MICROSOFT_CLIENT_ID` 指定。应用需支持个人 Microsoft 账号、允许设备代码流，并获得 Minecraft Java 游戏服务授权。应用 ID 是公开配置；这里不需要配置应用密钥，也不要填写账号密码。登录授权在微软页面完成。
 
 启动器验证 Java 版游戏资格，读取档案当前的皮肤和披风；可刷新档案或将 PNG 上传到该账号。令牌只在启动器进程内使用。启动游戏时仅传递档案标识与已下载的纹理。未登录或没有可用皮肤时用原版 Steve。游戏内的「选项 → 自定义皮肤」与 1.8.9 一样，控制七个模型图层的显示。
 

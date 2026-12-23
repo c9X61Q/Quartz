@@ -2,6 +2,7 @@
 
 mod account;
 mod assets;
+mod offline;
 
 use account::{Profile, Session};
 use serde::{Deserialize, Serialize};
@@ -16,7 +17,9 @@ use std::{
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
-const PROFILE_ENV: [&str; 5] = [
+const OFFLINE_NAME_ENV: &str = "QUARTZ_OFFLINE_NAME";
+const PROFILE_ENV: [&str; 6] = [
+    OFFLINE_NAME_ENV,
     "QUARTZ_PROFILE_NAME",
     "QUARTZ_PROFILE_ID",
     "QUARTZ_PROFILE_SKIN",
@@ -47,6 +50,7 @@ struct Settings {
     jar: PathBuf,
     backend: Backend,
     client_id: String,
+    offline: offline::Profiles,
 }
 
 struct Shared {
@@ -62,6 +66,7 @@ struct Runtime {
     resource_status: String,
     jar_revision: u64,
     session: Option<Session>,
+    use_microsoft: bool,
     account_status: String,
     code: String,
     epoch: u64,
@@ -76,8 +81,12 @@ struct Snapshot {
     jar: PathBuf,
     backend: Backend,
     resource_status: String,
+    resources_ready: bool,
     can_play: bool,
     account: Option<String>,
+    offline: offline::Profiles,
+    active_name: String,
+    using_microsoft: bool,
     account_status: String,
     code: String,
     working: bool,
@@ -100,7 +109,7 @@ impl Runtime {
         match validated {
             Ok(png) => {
                 self.steve = Some(png);
-                self.resource_status = "已找到原版客户端资源。".into();
+                self.resource_status = "Quartz 游戏资源已就绪。".into();
             }
             Err(msg) => {
                 self.steve = None;
@@ -120,6 +129,7 @@ impl Runtime {
         if self.epoch != epoch {
             return;
         }
+        let signing_in = self.signing_in;
         self.code.clear();
         self.working = false;
         self.signing_in = false;
@@ -127,6 +137,7 @@ impl Runtime {
             Ok(session) => {
                 let custom = session.profile.skin.is_some();
                 self.session = Some(session);
+                self.use_microsoft |= signing_in;
                 if custom {
                     "正版档案和当前皮肤已同步。".into()
                 } else {
@@ -170,24 +181,62 @@ fn save(file: &Path, value: &Settings) -> Result<(), String> {
 fn snapshot(shared: State<'_, Shared>) -> Snapshot {
     let state = shared.state.lock().unwrap();
     let profile = state.profile();
+    let active = profile.filter(|_| state.use_microsoft);
     Snapshot {
         jar: state.settings.jar.clone(),
         backend: state.settings.backend,
         resource_status: state.resource_status.clone(),
+        resources_ready: state.steve.is_some(),
         can_play: state.steve.is_some() && !state.running && !state.working,
         account: profile.map(|p| p.name.clone()),
+        offline: state.settings.offline.clone(),
+        active_name: active
+            .map(|p| &p.name)
+            .unwrap_or(&state.settings.offline.selected)
+            .clone(),
+        using_microsoft: active.is_some(),
         account_status: state.account_status.clone(),
         code: state.code.clone(),
         working: state.working,
         signing_in: state.signing_in,
-        profile_skin: profile
+        profile_skin: active
             .and_then(|p| p.skin.as_ref())
             .or(state.steve.as_ref())
             .map(|bytes| assets::data_url(bytes)),
-        slim: profile.is_some_and(|p| p.slim),
+        slim: active.is_some_and(|p| p.slim && p.skin.is_some()),
         game_status: state.game_status.clone(),
         running: state.running,
     }
+}
+
+#[tauri::command]
+fn change_offline(change: offline::Change, shared: State<'_, Shared>) -> Result<(), String> {
+    let mut state = shared.state.lock().unwrap();
+    if state.running || state.working {
+        return Err("请等待游戏退出或账号操作完成。".into());
+    }
+    let mut settings = state.settings.clone();
+    let selects = !matches!(&change, offline::Change::Remove(_));
+    settings.offline.apply(change)?;
+    save(&shared.file, &settings)?;
+    state.settings = settings;
+    if selects {
+        state.use_microsoft = false;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn use_microsoft_profile(shared: State<'_, Shared>) -> Result<(), String> {
+    let mut state = shared.state.lock().unwrap();
+    if state.running || state.working {
+        return Err("请等待游戏退出或账号操作完成。".into());
+    }
+    if state.profile().is_none() {
+        return Err("Microsoft 会话已失效，请重新登录。".into());
+    }
+    state.use_microsoft = true;
+    Ok(())
 }
 
 #[tauri::command]
@@ -196,28 +245,37 @@ async fn set_jar(app: AppHandle, jar: PathBuf) -> Result<(), String> {
     let revision = {
         let mut state = shared.state.lock().unwrap();
         if state.running {
-            return Ok(());
+            return Err("请先退出 Quartz，再更换资源文件。".into());
         }
         state.jar_revision = state.jar_revision.wrapping_add(1);
         state.jar_revision
     };
     let path = jar.clone();
-    let validated = tauri::async_runtime::spawn_blocking(move || assets::minecraft_jar(&path))
+    let steve = tauri::async_runtime::spawn_blocking(move || assets::minecraft_jar(&path))
         .await
-        .map_err(|_| "无法读取资源文件。")?;
+        .map_err(|_| "无法读取资源文件。")??;
     let mut state = shared.state.lock().unwrap();
-    if !state.running && state.jar_revision == revision {
-        state.set_jar(jar, validated);
-        save(&shared.file, &state.settings)?;
+    if state.running || state.jar_revision != revision {
+        return Err("资源配置已变更，请重试。".into());
     }
+    let mut settings = state.settings.clone();
+    settings.jar = jar.clone();
+    save(&shared.file, &settings)?;
+    state.set_jar(jar, Ok(steve));
     Ok(())
 }
 
 #[tauri::command]
 fn set_backend(backend: Backend, shared: State<'_, Shared>) -> Result<(), String> {
     let mut state = shared.state.lock().unwrap();
-    state.settings.backend = backend;
-    save(&shared.file, &state.settings)
+    if state.running {
+        return Err("请先退出 Quartz，再更改渲染后端。".into());
+    }
+    let mut settings = state.settings.clone();
+    settings.backend = backend;
+    save(&shared.file, &settings)?;
+    state.settings = settings;
+    Ok(())
 }
 
 #[tauri::command]
@@ -284,6 +342,7 @@ fn sign_out(shared: State<'_, Shared>) {
     state.working = false;
     state.signing_in = false;
     state.session = None;
+    state.use_microsoft = false;
     state.code.clear();
     state.account_status.clear();
 }
@@ -356,6 +415,7 @@ fn game_command(
     executable: &Path,
     jar: &Path,
     backend: Backend,
+    offline_name: &str,
     profile: Option<Profile>,
 ) -> Result<(Command, tempfile::TempDir), String> {
     let textures = tempfile::tempdir().map_err(|_| "无法创建游戏临时目录。")?;
@@ -387,6 +447,8 @@ fn game_command(
                 }
             }
         }
+    } else {
+        command.env(OFFLINE_NAME_ENV, offline_name);
     }
     Ok((command, textures))
 }
@@ -399,10 +461,10 @@ fn play(app: AppHandle) -> Result<(), String> {
         return Ok(());
     }
     if state.steve.is_none() {
-        return Err("请先选择 1.8.9 客户端 JAR。".into());
+        return Err("请先在设置里选择 1.8.9 资源文件。".into());
     }
     let settings = state.settings.clone();
-    let profile = state.profile().cloned();
+    let profile = state.profile().filter(|_| state.use_microsoft).cloned();
     let launcher = env::current_exe().map_err(|_| "无法定位启动器。")?;
     let executable = game_executable(&launcher);
     if !executable.is_file() {
@@ -415,8 +477,13 @@ fn play(app: AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let result = (|| -> Result<String, String> {
             let jar = std::path::absolute(&settings.jar).map_err(|_| "找不到原版 1.8.9 JAR。")?;
-            let (mut command, _textures) =
-                game_command(&executable, &jar, settings.backend, profile)?;
+            let (mut command, _textures) = game_command(
+                &executable,
+                &jar,
+                settings.backend,
+                &settings.offline.selected,
+                profile,
+            )?;
             let mut child = command.spawn().map_err(|e| format!("游戏无法启动：{e}"))?;
             app.state::<Shared>().state.lock().unwrap().game_status = "游戏运行中".into();
             let result = child.wait().map_err(|e| format!("无法等待游戏退出：{e}"))?;
@@ -447,6 +514,7 @@ fn main() {
             if settings.jar.as_os_str().is_empty() {
                 settings.jar = default_jar();
             }
+            settings.offline.normalize();
             let jar = settings.jar.clone();
             let mut state = Runtime {
                 settings,
@@ -472,6 +540,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             snapshot,
+            change_offline,
+            use_microsoft_profile,
             set_jar,
             set_backend,
             client_id,
@@ -493,15 +563,18 @@ mod tests {
     fn offline_handoff_clears_inherited_identity_and_preserves_paths() {
         let exe = Path::new("app/quartz");
         let jar = Path::new("path with spaces/client.jar");
-        let (command, _) = game_command(exe, jar, Backend::Vulkan, None).unwrap();
+        let (command, _) = game_command(exe, jar, Backend::Vulkan, "Quartz_123", None).unwrap();
         assert_eq!(
             command.get_args().collect::<Vec<_>>(),
             [jar.as_os_str(), "--vulkan".as_ref()]
         );
-        assert!(command.get_envs().all(|(key, value)| PROFILE_ENV
-            .iter()
-            .any(|blocked| key == std::ffi::OsStr::new(blocked))
-            && value.is_none()));
+        assert!(command.get_envs().all(|(key, value)| {
+            if key == OFFLINE_NAME_ENV {
+                value == Some(std::ffi::OsStr::new("Quartz_123"))
+            } else {
+                PROFILE_ENV.contains(&key.to_str().unwrap()) && value.is_none()
+            }
+        }));
         assert_eq!(command.get_envs().count(), PROFILE_ENV.len());
     }
 
@@ -518,10 +591,14 @@ mod tests {
             Path::new("quartz"),
             Path::new("client.jar"),
             Backend::OpenGl,
+            "Quartz_123",
             Some(profile),
         )
         .unwrap();
         assert_eq!(fs::read(dir.path().join("skin.png")).unwrap(), [9, 8, 7]);
+        assert!(command
+            .get_envs()
+            .any(|(key, value)| key == OFFLINE_NAME_ENV && value.is_none()));
         assert!(command.get_envs().all(|(key, _)| PROFILE_ENV
             .iter()
             .any(|known| key == std::ffi::OsStr::new(known))));

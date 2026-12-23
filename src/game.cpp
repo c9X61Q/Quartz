@@ -847,10 +847,13 @@ public:
         sound.players=std::clamp(prefs.value("volume/players",1).toFloat(),0.f,1.f);
         for(int i=0;i<6;++i) skinLayers[i]=prefs.value("skin/layer"+QString::number(i),true).toBool();
         auto env=QProcessEnvironment::systemEnvironment();
+        const QRegularExpression validName(R"(\A[A-Za-z0-9_]{1,16}\z)");
+        auto offlineName=env.value("QUARTZ_OFFLINE_NAME");
+        if(validName.match(offlineName).hasMatch()) playerName=offlineName;
         auto name=env.value("QUARTZ_PROFILE_NAME");
         auto id=env.value("QUARTZ_PROFILE_ID");
-        if(QRegularExpression("^[a-fA-F0-9]{32}$").match(id).hasMatch() &&
-           QRegularExpression("^[A-Za-z0-9_]{1,16}$").match(name).hasMatch()) {
+        if(QRegularExpression(R"(\A[a-fA-F0-9]{32}\z)").match(id).hasMatch() &&
+           validName.match(name).hasMatch()) {
             playerName=name;
             profileSkin=env.value("QUARTZ_PROFILE_SKIN");
             profileCape=env.value("QUARTZ_PROFILE_CAPE");

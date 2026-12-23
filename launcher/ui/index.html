@@ -1,54 +1,157 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Quartz Launcher</title>
-<link rel="stylesheet" href="style.css">
-<script src="app.js" defer></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Quartz Launcher</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
 </head>
 <body>
-<main>
-  <header><div class="brand">QUARTZ <span>开发预览</span></div><h1>Quartz 启动器</h1><p>Java 版 1.8.9 · C++20 游戏客户端</p></header>
-  <section aria-labelledby="resources">
-    <h2 id="resources">原版资源</h2>
-    <label for="jar">Java 版 1.8.9 客户端 JAR</label>
-    <div class="row"><input id="jar" spellcheck="false" placeholder="/path/to/1.8.9.jar"><button id="pick">浏览…</button></div>
-    <p class="status" id="resourceStatus" role="status"></p>
-  </section>
-  <section aria-labelledby="accounts" class="account">
-    <div class="portrait"><canvas id="skin" width="16" height="32" aria-label="皮肤预览"></canvas></div>
-    <div class="account-body">
-      <h2 id="accounts">Minecraft 账号</h2>
-      <p id="identity">未登录 · 默认 Steve</p>
-      <p class="status" id="accountStatus" role="status"></p>
-      <div class="row buttons">
-        <button id="signIn">使用 Microsoft 账号登录</button>
-        <button id="config">应用配置…</button>
-        <button id="refresh" disabled>刷新皮肤</button>
-        <button id="upload" disabled>更换皮肤…</button>
-      </div>
-      <div class="row device" id="device" hidden>
-        <code id="deviceCode" tabindex="0"></code>
-        <button id="loginPage">打开微软登录页</button>
-      </div>
+<div class="shell">
+  <header class="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 40 40" aria-hidden="true"><path fill="#cbb9ff" d="m20 3 13 9v15L20 37 7 27V12Z"/><path fill="#eee6ff" d="m20 3 6 11-6 12-6-12Z"/><path fill="#8c72df" d="m33 12-7 2-6 12 13 1Z"/><path fill="#6549b7" d="m7 27 13-1 13 1-13 10Z"/></svg>
+      <span>Quartz<small>游戏启动器</small></span>
     </div>
-  </section>
-  <footer><label for="backend">渲染后端</label><select id="backend"><option value="opengl">OpenGL</option><option value="vulkan">Vulkan</option></select>
-    <p id="gameStatus" role="status"></p><button class="primary" id="play" disabled>启动游戏</button></footer>
-</main>
-<dialog id="configDialog">
-  <form id="configForm">
-    <h2>Microsoft 应用配置</h2>
-    <p>填写 Quartz 自己的 Microsoft Entra 公共客户端应用 ID。应用须允许设备代码流，并获 Minecraft Java 游戏服务授权。</p>
-    <label for="client">应用客户端 ID</label><input id="client" autocomplete="off" spellcheck="false">
-    <div class="actions"><button type="button" data-close="configDialog">取消</button><button type="submit">保存</button></div>
+    <nav class="nav" aria-label="启动器页面">
+      <button type="button" data-view="home" aria-current="page">游戏</button>
+      <button type="button" data-view="profiles">玩家档案</button>
+      <button type="button" data-view="settings">设置</button>
+    </nav>
+    <span class="preview">开发预览</span>
+  </header>
+  <main>
+    <section id="view-home" class="view" aria-labelledby="homeTitle">
+      <div class="hero">
+        <img class="hero-art" src="quartz-world.svg" alt="">
+        <div class="hero-copy">
+          <p class="kicker"><span></span> QUARTZ EDITION</p>
+          <h1 id="homeTitle" tabindex="-1">Quartz</h1>
+          <p class="hero-detail">你的方块世界</p>
+          <p class="hero-note">继续上次的冒险，或开始一个新世界。</p>
+          <div class="play-row">
+            <button class="primary play" id="play" type="button" disabled>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M6 3.7c0-.8.9-1.3 1.6-.9l9 6.3a1.1 1.1 0 0 1 0 1.8l-9 6.3c-.7.4-1.6-.1-1.6-.9Z"/></svg>
+              <span id="playLabel">启动 Quartz</span>
+            </button>
+          </div>
+        </div>
+      </div>
+      <div class="overview" aria-label="启动配置">
+        <button class="tile" type="button" data-open="profiles">
+          <span class="tile-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-2.2c0-2.1 2-3.8 4.1-3.8h5.8c2.1 0 4.1 1.7 4.1 3.8V20Z"/></svg></span>
+          <span class="tile-body"><span>当前玩家</span><strong id="homeProfile">Steve</strong><small id="homeProfileMode">离线档案</small></span>
+          <span class="arrow" aria-hidden="true">›</span>
+        </button>
+        <button class="tile" type="button" data-open="settings">
+          <span class="tile-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" aria-hidden="true"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9Z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/></svg></span>
+          <span class="tile-body"><span>渲染后端</span><strong id="homeBackend">OpenGL</strong><small>图形设置</small></span>
+          <span class="arrow" aria-hidden="true">›</span>
+        </button>
+        <button class="tile" type="button" data-open="settings" data-focus="jar">
+          <span class="tile-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" aria-hidden="true"><path d="M3.5 6.5h6l2 2h9v10h-17Z"/><path d="M8 14h8"/></svg></span>
+          <span class="tile-body"><span>游戏资源</span><strong id="homeResources">正在检查</strong><small>配置本地资源</small></span>
+          <span class="arrow" aria-hidden="true">›</span>
+        </button>
+      </div>
+    </section>
+
+    <section id="view-profiles" class="view subpage" aria-labelledby="profilesTitle" hidden>
+      <div class="page-intro"><p class="kicker">PROFILES</p><h1 id="profilesTitle" tabindex="-1">玩家档案</h1><p>选择进入 Quartz 时使用的昵称和皮肤。</p></div>
+      <div class="profile-grid">
+        <div class="panel avatar-panel">
+          <div class="portrait">
+            <canvas id="skin" width="16" height="32" aria-label="玩家皮肤预览"></canvas>
+            <small id="skinPlaceholder" hidden>资源未就绪</small>
+          </div>
+          <div class="active-profile"><span id="identity">Steve</span><span class="state-chip" id="identityMode">离线档案</span></div>
+        </div>
+        <div class="stack">
+          <section class="panel" aria-labelledby="offlineHeading">
+            <div class="panel-intro"><div><h2 id="offlineHeading">离线档案</h2><p>昵称保存在本机，无需登录。</p></div><button type="button" id="addOffline">＋ 添加</button></div>
+            <label for="offlineSelect">已保存的昵称</label>
+            <div class="row">
+              <select class="stretch" id="offlineSelect"></select>
+              <button type="button" id="removeOffline">移除档案</button>
+              <button type="button" id="selectOffline" hidden>使用离线档案</button>
+            </div>
+            <p class="message" id="offlineStatus" role="status"></p>
+          </section>
+          <details class="panel microsoft">
+            <summary>Microsoft 账号与皮肤</summary>
+            <p id="microsoftIdentity" class="muted">未登录</p>
+            <p class="message" id="accountStatus" role="status"></p>
+            <div class="row actions">
+              <button type="button" id="signIn">使用 Microsoft 账号登录</button>
+              <button type="button" id="config">应用配置…</button>
+              <button type="button" id="selectMicrosoft" hidden>使用已登录账号</button>
+              <button type="button" id="refresh" disabled>刷新皮肤</button>
+              <button type="button" id="upload" disabled>更换皮肤…</button>
+            </div>
+            <div class="row device" id="device" hidden>
+              <code id="deviceCode" tabindex="0"></code><button type="button" id="loginPage">打开微软登录页</button>
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-settings" class="view subpage" aria-labelledby="settingsTitle" hidden>
+      <div class="page-intro"><p class="kicker">SETTINGS</p><h1 id="settingsTitle" tabindex="-1">启动设置</h1><p>配置 Quartz 所需的本地文件和渲染后端。</p></div>
+      <div class="stack">
+        <section class="panel" aria-labelledby="resourceHeading">
+          <div class="panel-intro"><div><h2 id="resourceHeading">游戏资源</h2><p>选择本机的 <code>1.8.9.jar</code>，Quartz 从中读取贴图、字体等游戏资源。</p></div><span class="state-chip" id="resourceChip">正在检查</span></div>
+          <form id="resourceForm">
+            <label for="jar">1.8.9 资源文件</label>
+            <div class="row path-row">
+              <input class="stretch" id="jar" required spellcheck="false" placeholder="选择本机的 1.8.9.jar">
+              <button type="button" id="pick">浏览…</button><button type="submit" id="applyJar">应用</button>
+            </div>
+          </form>
+          <p class="message" id="resourceStatus" role="status"></p>
+        </section>
+        <section class="panel renderer-panel" aria-labelledby="rendererHeading">
+          <div><h2 id="rendererHeading">图形</h2><p class="muted">更改渲染后端会在下次启动 Quartz 时生效。</p></div>
+          <label class="row inline-label" for="backend">渲染后端 <select id="backend"><option value="opengl">OpenGL</option><option value="vulkan">Vulkan</option></select></label>
+          <p class="message" id="backendStatus" role="status"></p>
+        </section>
+      </div>
+    </section>
+  </main>
+  <footer class="statusbar">
+    <span class="status-dot" id="statusDot" aria-hidden="true"></span>
+    <p id="gameStatus" role="status">正在检查 Quartz 配置…</p>
+    <span class="footer-mark" aria-hidden="true">QUARTZ</span>
+  </footer>
+</div>
+
+<dialog id="offlineDialog" aria-labelledby="offlineTitle">
+  <form id="offlineForm">
+    <p class="kicker">LOCAL PROFILE</p><h2 id="offlineTitle">添加离线档案</h2>
+    <p>使用 1–16 个英文字母、数字或下划线。</p>
+    <label for="offlineName">玩家昵称</label>
+    <input id="offlineName" required maxlength="16" pattern="[A-Za-z0-9_]{1,16}" autocomplete="off" spellcheck="false" autofocus>
+    <p class="message error" id="offlineFormStatus" role="status" hidden></p>
+    <div class="dialog-actions"><button type="button" data-close="offlineDialog">取消</button><button class="primary" id="saveOffline" type="submit">添加并使用</button></div>
   </form>
 </dialog>
-<dialog id="uploadDialog">
+<dialog id="configDialog" aria-labelledby="configTitle">
+  <form id="configForm">
+    <h2 id="configTitle">Microsoft 应用配置</h2>
+    <p>填写 Quartz 自己的 Microsoft Entra 公共客户端应用 ID。应用须允许设备代码流，并获 Minecraft Java 游戏服务授权。</p>
+    <label for="client">应用客户端 ID</label><input id="client" autocomplete="off" spellcheck="false">
+    <p class="message error" id="configStatus" role="status" hidden></p>
+    <div class="dialog-actions"><button type="button" data-close="configDialog">取消</button><button type="submit" class="primary">保存</button></div>
+  </form>
+</dialog>
+<dialog id="uploadDialog" aria-labelledby="uploadTitle">
   <form id="uploadForm">
-    <h2>更换账号皮肤</h2><p>上传后会更新 Microsoft 账号绑定的 Minecraft Java 档案。</p>
+    <h2 id="uploadTitle">更换账号皮肤</h2>
+    <p>上传会更新 Microsoft 账号绑定的 Minecraft 档案。</p>
     <label for="variant">手臂样式</label><select id="variant"><option value="classic">经典（4 像素）</option><option value="slim">纤细（3 像素）</option></select>
-    <div class="actions"><button type="button" data-close="uploadDialog">取消</button><button type="submit">上传</button></div>
+    <p class="message error" id="uploadStatus" role="status" hidden></p>
+    <div class="dialog-actions"><button type="button" data-close="uploadDialog">取消</button><button type="submit" class="primary">上传</button></div>
   </form>
 </dialog>
 </body>

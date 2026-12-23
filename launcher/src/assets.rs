@@ -9,13 +9,13 @@ use zip::ZipArchive;
 pub const PNG_LIMIT: usize = 2 * 1024 * 1024;
 
 pub fn minecraft_jar(path: &Path) -> Result<Vec<u8>, String> {
-    let file = File::open(path).map_err(|_| "找不到原版 1.8.9 JAR。")?;
+    let file = File::open(path).map_err(|_| "找不到 1.8.9 资源文件。")?;
     if !file.metadata().map_err(|_| "无法读取 JAR。")?.is_file()
         || file.metadata().map_err(|_| "无法读取 JAR。")?.len() > 128 * 1024 * 1024
     {
-        return Err("请选择原版 Java 1.8.9 客户端 JAR。".into());
+        return Err("请选择包含游戏资源的 1.8.9.jar。".into());
     }
-    let mut zip = ZipArchive::new(file).map_err(|_| "原版 JAR 格式无效。")?;
+    let mut zip = ZipArchive::new(file).map_err(|_| "资源文件的 JAR 格式无效。")?;
     let has_client_assets = zip
         .by_name("assets/minecraft/textures/gui/title/minecraft.png")
         .is_ok()
